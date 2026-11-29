@@ -170,7 +170,7 @@ def _random_timestamp(
 ) -> str:
     """Return a random ISO-8601 UTC timestamp between *start* and *end*."""
     if end is None:
-        end = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        end = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
     if start is None:
         start = end - datetime.timedelta(days=365)
     delta = end - start
