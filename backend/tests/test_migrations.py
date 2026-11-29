@@ -216,8 +216,12 @@ def test_postgres_readiness_during_ddl(locked_table, monkeypatch, app_client):
     try:
         with store.engine.connect() as holder:
             # Release the lock even if a regression removes the probe's timeouts.
-            holder.exec_driver_sql("SET LOCAL idle_in_transaction_session_timeout = '8s'")
-            holder.exec_driver_sql(f"LOCK TABLE public.{locked_table} IN ACCESS EXCLUSIVE MODE")
+            holder.exec_driver_sql(
+                "SET LOCAL idle_in_transaction_session_timeout = '8s'"
+            )
+            holder.exec_driver_sql(
+                f"LOCK TABLE public.{locked_table} IN ACCESS EXCLUSIVE MODE"
+            )
             started = monotonic()
             assert app_client.get("/health/ready").status_code == 503
             assert monotonic() - started < 3
