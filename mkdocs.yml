@@ -31,6 +31,8 @@ nav:
       - KYC-lite: KYC_LITE.md
   - Engineering:
       - System architecture: SYSTEM_ARCHITECTURE.md
+      - Production baseline: PRODUCTION_BASELINE.md
+      - Gap remediation backlog: GAP_REMEDIATION_BACKLOG.md
       - Agency plugin guide: AGENCY_PLUGIN_GUIDE.md
       - Agency risk scoring: AGENCY_RISK_SCORE.md
       - Observability: OBSERVABILITY.md

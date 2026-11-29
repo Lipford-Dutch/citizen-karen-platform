@@ -37,6 +37,68 @@ docker compose -f infra/docker-compose.yml up --build
 
 The packaged app is at <http://localhost:8080>. Compose uses Alembic-managed Postgres as its source of truth, Redis and Celery for background work, and the network mock FCC connector. Named volumes preserve Postgres, Redis, Prometheus, and Grafana state.
 
+## Database migrations
+
+Use one migration process per database. The single-backend Compose demo already runs `alembic upgrade head` before Uvicorn. For shared deployments, serialize releases, run one migration job with the release image and the shared configuration, and wait for a successful exit before starting API replicas, workers, or seed commands. When scaling the Compose image, override its default command on API replicas to start Uvicorn directly. The standalone backend image starts Uvicorn directly by default.
+
+From `backend/`, run `python -m alembic upgrade head`, then `python -m alembic current --check-heads` and `python -m alembic check`. These confirm the database revision and compare the migrated schema with the models. In staging and production, `/health/ready` requires the release's single Alembic head and readable application tables and columns. Local and test startup can still initialize disposable databases.
+
+**Rollback.** The current downgrade to `base` drops complaints, events, and evidence. Exercise downgrades only on disposable databases. Before a shared migration, stop writers and verify a full backup by restoring it into a separate database and comparing the data. To roll back, restore that backup into a fresh database, verify it, and point the matching previous application release to the restored database. If writes have resumed, reconcile them against the backup before switching traffic.
+
+### Adopt an unversioned rc.3 PostgreSQL database
+
+An rc.3 API started directly could create all three application tables without an Alembic version. Its schema has a unique tracking index but lacks the migration's separate unique constraint and database default for `retry_count`. Stamping it would record a revision without applying those definitions. Keep the source intact and import its rows into a newly migrated database.
+
+Run the following Bash blocks together from `backend/`. Stop all API, worker, seed, and other writers through cutover. These commands assume the stock rc.3 tables in `public`, the same PostgreSQL cluster for all three databases, and the same owner and access policy on the target. Supply the release's validated configuration and the PostgreSQL client variables `PGHOST`, `PGPORT`, `PGUSER`, and `PGSSLMODE`. Use a passfile for authentication. The example uses a DNS hostname and simple database names. Choose two unused database names and an access-controlled, encrypted backup directory outside the repository.
+
+```bash
+set -euo pipefail
+umask 077
+source_db=citizen_karen
+restore_db=citizen_karen_rc3_rehearsal
+target_db=citizen_karen_migrated
+backup_dir=$(mktemp -d "${BACKUP_ROOT:?set BACKUP_ROOT}/rc3.XXXXXXXX")
+sql() { psql -X -v ON_ERROR_STOP=1 -At -d "$1" -c "$2"; }
+counts() {
+  sql "$1" 'SELECT count(*), count(DISTINCT tracking_id),
+      (SELECT count(*) FROM public.events), (SELECT count(*) FROM public.evidence)
+      FROM public.complaints'
+}
+
+# Expect only the three rc.3 public tables and one non-null, unique ID per complaint.
+test "$(sql "$source_db" "SELECT string_agg(tablename, ',' ORDER BY tablename)
+  FROM pg_tables WHERE schemaname='public'")" = "complaints,events,evidence"
+test "$(sql "$source_db" 'SELECT count(*) = count(DISTINCT tracking_id)
+  FROM public.complaints')" = t
+source_counts=$(counts "$source_db")
+pg_dump --format=custom --file="$backup_dir/full.dump" "$source_db"
+createdb --template=template0 "$restore_db"
+pg_restore --single-transaction --exit-on-error --dbname="$restore_db" "$backup_dir/full.dump"
+test "$(counts "$restore_db")" = "$source_counts"
+```
+
+Create the empty target and migrate it. Export only the three application tables and the event ID sequence from the verified restore. The import runs in one transaction with the target's foreign keys and uniqueness rules active.
+
+```bash
+createdb --template=template0 "$target_db"
+export DATABASE_URL="postgresql+psycopg://${PGHOST:?}:${PGPORT:?}/${target_db}?sslmode=${PGSSLMODE:?}"
+python -m alembic upgrade head
+pg_dump --format=custom --data-only --strict-names \
+  --table=public.complaints --table=public.events --table=public.evidence \
+  --table=public.events_id_seq --file="$backup_dir/rows.dump" "$restore_db"
+pg_restore --single-transaction --exit-on-error --dbname="$target_db" "$backup_dir/rows.dump"
+
+test "$(counts "$target_db")" = "$source_counts"
+seq_query='SELECT last_value, is_called FROM public.events_id_seq'
+test "$(sql "$target_db" "$seq_query")" = "$(sql "$restore_db" "$seq_query")"
+test "$(sql "$target_db" 'SELECT last_value + is_called::int >
+  COALESCE((SELECT max(id) FROM public.events), 0) FROM public.events_id_seq')" = t
+python -m alembic current --check-heads
+python -m alembic check
+```
+
+Verify the application role's grants, point every service at the target, and confirm `/health/ready` returns HTTP 200 before allowing writes. Keep the original database and the verified backup through the rollback window. For a failed import, provision another fresh target and repeat from the verified restore. PostgreSQL documents the [archive export](https://www.postgresql.org/docs/current/app-pgdump.html) and [restore options](https://www.postgresql.org/docs/current/app-pgrestore.html). The [archived SQL files](archive/README.md) describe an earlier schema.
+
 ## Environment
 
 | Variable | Default | Purpose |
