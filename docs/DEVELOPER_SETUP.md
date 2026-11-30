@@ -32,10 +32,30 @@ Open <http://localhost:5173>. Vite proxies API calls to <http://localhost:8000>.
 ## Complete Docker stack
 
 ```bash
-docker compose -f infra/docker-compose.yml up --build
+docker compose -f infra/docker-compose.yml --profile dev up --build
 ```
 
-The packaged app is at <http://localhost:8080>. Compose uses Alembic-managed Postgres as its source of truth, Redis and Celery for background work, and the network mock FCC connector. Named volumes preserve Postgres, Redis, Prometheus, and Grafana state.
+The packaged app is at <http://localhost:8080>. Every development port binds to loopback. The available overrides are `FRONTEND_PORT`, `API_PORT`, `POSTGRES_PORT`, `REDIS_PORT`, `MOCK_FCC_PORT`, `PROMETHEUS_PORT`, `GRAFANA_PORT`, `MAILHOG_SMTP_PORT`, `MAILHOG_UI_PORT`, `OTEL_GRPC_PORT`, and `OTEL_HTTP_PORT`; each defaults to its container port. Compose uses Alembic-managed Postgres as its source of truth, Redis and Celery for background work, and the network mock FCC connector. Named volumes preserve Postgres, Redis, Prometheus, and Grafana state.
+
+### Shared-host Compose override
+
+Copy `infra/.env.prod.example` to a secret-managed location outside the repository, replace every placeholder, and reference only application images promoted by immutable lowercase `@sha256:` digest. Validate before starting. The preflight applies shell-environment overrides to the image variables, matching Compose precedence, so an unsafe exported value cannot bypass the env-file check:
+
+```bash
+python infra/validate_prod_env.py /secure/path/citizen-karen.env
+docker compose --env-file /secure/path/citizen-karen.env \
+  -f infra/docker-compose.yml -f infra/docker-compose.prod.yml \
+  --profile shared-host config --quiet
+docker compose --env-file /secure/path/citizen-karen.env \
+  -f infra/docker-compose.yml -f infra/docker-compose.prod.yml \
+  --profile shared-host up -d
+```
+
+The override publishes only the frontend on `127.0.0.1` for an existing host reverse proxy; its `/api` route proxies to the internal backend. PostgreSQL, Redis, Prometheus, Grafana, OpenTelemetry and SMTP have no host ports. The application SMTP client does not implement TLS or authentication, so `SMTP_HOST` must resolve to an internal trusted relay or sidecar on port 25 that handles any upstream TLS and authentication. MailHog and mock FCC are disabled unless their explicit diagnostic profiles are requested. Before enabling mock FCC, set its digest-pinned image and run the preflight with `--include-mock`.
+
+All shared-host containers use read-only root filesystems, `no-new-privileges`, bounded CPU/memory and writable tmpfs mounts only where required. Application and observability containers drop all Linux capabilities. PostgreSQL and Redis also drop all capabilities, then add only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, and `SETUID` so their official entrypoints can initialise a clean named volume and change to their unprivileged runtime users.
+
+The alpha exit gate requires digest-pinned application images and the preflight enforces that contract. The Compose-managed Postgres, Redis, Prometheus, Grafana, MailHog and OpenTelemetry images remain version-tagged infrastructure dependencies in this PR. Update them only through a reviewed dependency change that verifies upstream manifests, exercises clean-volume startup, and scans the resolved images; moving those vendor references to immutable digests remains a post-alpha supply-chain improvement.
 
 ### Hardened images
 
@@ -127,7 +147,10 @@ From the repository root:
 ```bash
 python -m pip install -r requirements-docs.txt
 python -m mkdocs build --strict
-docker compose -f infra/docker-compose.yml config --quiet
+python -m unittest infra/test_validate_prod_env.py
+docker compose -f infra/docker-compose.yml --profile dev config --quiet
+python infra/validate_prod_env.py /secure/path/citizen-karen.env
+docker compose --env-file /secure/path/citizen-karen.env -f infra/docker-compose.yml -f infra/docker-compose.prod.yml --profile shared-host config --quiet
 ```
 
 ## Agency integrations

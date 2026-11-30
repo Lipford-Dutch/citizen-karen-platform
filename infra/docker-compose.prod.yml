@@ -1,0 +1,172 @@
+name: citizen-karen
+
+x-api-image: &api-image
+  image: ${API_IMAGE:?Set API_IMAGE to an approved image reference pinned by sha256 digest}
+
+x-runtime-security: &runtime-security
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+x-small-limits: &small-limits
+  mem_limit: 256m
+  cpus: 0.50
+
+x-api-environment: &api-environment
+  APP_ENV: production
+  DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL with an encoded password and internal postgres hostname}
+  REDIS_URL: ${REDIS_URL:?Set REDIS_URL with an encoded password and internal redis hostname}
+  INSECURE_INTERNAL_HOSTS: ${INSECURE_INTERNAL_HOSTS:-postgres,redis,otel-collector,mock-fcc}
+  JWT_SECRET: ${JWT_SECRET:?Set a generated high-entropy JWT secret}
+  DEMO_MODE: "false"
+  ASYNC_SUBMISSIONS: "true"
+  CORS_ORIGINS: ${CORS_ORIGINS:?Set the canonical public HTTPS origin}
+  FCC_CONNECTOR_MODE: network
+  FCC_API_URL: ${FCC_API_URL:?Set the approved FCC endpoint}
+  FCC_APPROVED_ENDPOINTS: ${FCC_APPROVED_ENDPOINTS:?Set the exact approved FCC endpoint allowlist}
+  OTEL_SERVICE_NAME: citizen-karen-api
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+  SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST to the internal trusted relay hostname}
+  SMTP_PORT: ${SMTP_PORT:-25}
+
+# Replace the development extension so rendered production config never carries
+# the demo credentials, even though services consume x-api-environment directly.
+x-backend-environment: *api-environment
+
+services:
+  frontend:
+    profiles: !override [shared-host]
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to an approved image reference pinned by sha256 digest}
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:8080"
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+
+  backend:
+    <<: [*api-image, *runtime-security]
+    profiles: !override [shared-host]
+    build: !reset null
+    ports: !reset []
+    environment: *api-environment
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    mem_limit: 512m
+    cpus: 1.00
+
+  worker:
+    <<: [*api-image, *runtime-security]
+    profiles: !override [shared-host]
+    build: !reset null
+    environment:
+      <<: *api-environment
+      OTEL_SERVICE_NAME: citizen-karen-worker
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    mem_limit: 512m
+    cpus: 1.00
+
+  scheduler:
+    <<: [*api-image, *runtime-security, *small-limits]
+    profiles: !override [shared-host]
+    build: !reset null
+    environment:
+      <<: *api-environment
+      OTEL_SERVICE_NAME: citizen-karen-scheduler
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+      - /app/data:rw,nosuid,nodev,noexec,size=16m,uid=10001,gid=10001,mode=0750
+
+  seed:
+    <<: [*api-image, *runtime-security, *small-limits]
+    build: !reset null
+    profiles: !override [seed]
+    environment: *api-environment
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    restart: "no"
+
+  postgres:
+    profiles: !override [shared-host]
+    ports: !reset []
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+    <<: *runtime-security
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+      - /run/postgresql:rw,nosuid,nodev,noexec,size=16m,uid=70,gid=70,mode=0755
+    mem_limit: 512m
+    cpus: 1.00
+
+  redis:
+    profiles: !override [shared-host]
+    ports: !reset []
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory-policy
+      - noeviction
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli -a "$$REDIS_PASSWORD" ping | grep -q PONG']
+    <<: [*runtime-security, *small-limits]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+
+  mock-fcc:
+    image: ${MOCK_FCC_IMAGE:-invalid/not-configured:never}
+    build: !reset null
+    ports: !reset []
+    profiles: !override [mock-fcc]
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+
+  prometheus:
+    profiles: !override [shared-host]
+    ports: !reset []
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+
+  grafana:
+    profiles: !override [shared-host]
+    ports: !reset []
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?Set GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+
+  mailhog:
+    ports: !reset []
+    profiles: !override [dev-mail]
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+
+  otel-collector:
+    profiles: !override [shared-host]
+    ports: !reset []
+    <<: [*runtime-security, *small-limits]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
