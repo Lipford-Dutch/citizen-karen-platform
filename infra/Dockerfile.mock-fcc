@@ -1,19 +1,24 @@
-FROM python:3.15-slim
+ARG PYTHON_BASE_IMAGE=python:3.14-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+FROM ${PYTHON_BASE_IMAGE}
 
-WORKDIR /app
+ARG VCS_REF
+LABEL org.opencontainers.image.title="Citizen Karen mock FCC connector" \
+      org.opencontainers.image.source="https://github.com/Lipford-Dutch/citizen-karen-platform" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-COPY infra/mock_fcc/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+WORKDIR /app
+COPY infra/mock_fcc/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && python -m pip uninstall -y setuptools wheel pip \
+    && rm -rf /usr/local/lib/python*/ensurepip \
+    && addgroup -S -g 10001 appuser \
+    && adduser -S -D -H -u 10001 -G appuser -s /sbin/nologin appuser
 
 COPY infra/mock_fcc/app.py ./app.py
-
-RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
-
-USER appuser
-
+USER 10001:10001
 EXPOSE 8001
-
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001"]
