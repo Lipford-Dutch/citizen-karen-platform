@@ -62,7 +62,6 @@ app = FastAPI(
         "not a government service or legal advice. Demo integrations are simulated."
     ),
     version=VERSION,
-    openapi_version="3.1.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
