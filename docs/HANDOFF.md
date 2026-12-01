@@ -18,7 +18,7 @@ The release candidate now provides the full interactive vision demo while retain
 - Browser: desktop and 390 px mobile directory, filing, review, receipt, status, navigation, and deletion-confirmation paths.
 - Packaging: Compose configuration plus frontend, backend, and mock-agency images.
 
-Run every command in the root README before a release. GitHub Actions intentionally run only after merge to `main` or by manual dispatch, keeping development branches dormant.
+Run every command in the root README before a release. GitHub Actions run on every pull request to `main`, on push to `main`, and by manual dispatch. In addition to the lint/type/test/build checks, the pipeline now runs a Postgres+Redis service-backed integration suite, a full-stack Playwright flow through the real reverse proxy, CodeQL, Gitleaks secret scanning, container image builds with non-root enforcement, Trivy HIGH/CRITICAL image scans, and CycloneDX SBOM generation.
 
 The public showcase is built from the screenshot-led custom MkDocs homepage at <https://lipford-dutch.github.io/citizen-karen-platform/>. The Pages workflow publishes only after the release PR lands on `main`.
 

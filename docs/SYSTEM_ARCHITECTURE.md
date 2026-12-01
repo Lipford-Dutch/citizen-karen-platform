@@ -25,6 +25,8 @@ This document describes the overall architecture of the Citizen Karen platform: 
 
 ## 📦 High-Level Components
 
+> **Target-state architecture.** The table below describes the intended full architecture. Items such as Next.js, GraphQL, Kubernetes, managed PII encryption, and production access controls are **not implemented in the Phase 2 alpha** — they are Phase 3–5 targets (see the [gap remediation backlog](GAP_REMEDIATION_BACKLOG.md)). The alpha implements: a React 19 SPA, a FastAPI **REST** API (no GraphQL), a Redis+Celery queue, PostgreSQL as source of truth with Alembic migrations, local Prometheus/Grafana/OTel, and Docker Compose with hardened `dev`/`shared-host` profiles (no Kubernetes).
+
 | Layer / Component | Responsibility |
 |------------------|----------------|
 | **Frontend (Citizen UI + Admin UI)** | React-based SPA (or Next.js) for users to submit requests, track status, and for admins to monitor queue, retry failures, view dashboards. |

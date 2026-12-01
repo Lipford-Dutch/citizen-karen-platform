@@ -14,7 +14,7 @@ Citizen Karen is a consent-first civic complaint navigator and unified intake-pl
 > [!IMPORTANT]
 > This repository is an interactive engineering demo, not a government service or legal advice. No production agency credentials or endpoints are included. FCC uses the repository mock; IRS, FTC, EPA, CFPB, State DMV, Benefits, and Failure Lab are high-fidelity local simulations. Do not deploy the demo to the public internet or use real complaint data.
 
-**Current release:** `1.0.0-rc.3` — a stakeholder-ready local demonstration, not a production authorization.
+**Current state:** Phase 2 **alpha** — a hardened, self-hostable build (fail-closed configuration, Alembic-only schema authority, hardened non-root images, Docker Compose `dev`/`shared-host` profiles, and service-backed + supply-chain CI gates). Connectors remain explicitly simulated and **no real complaint data is authorized**. Real identity/authorization, durable workflows, cloud infrastructure, and a real agency connector are Phases 3–5; see the [alpha execution plan](docs/PHASE2_ALPHA_EXECUTION_PLAN.md), [verified baseline](docs/PRODUCTION_BASELINE.md), and [gap backlog](docs/GAP_REMEDIATION_BACKLOG.md).
 
 ## What works
 
@@ -33,17 +33,27 @@ Citizen Karen is a consent-first civic complaint navigator and unified intake-pl
 
 Requirements: Docker Desktop with Compose v2.
 
+The stack ships two profiles. The `dev` profile publishes every service on loopback for local work; the `shared-host` override (`infra/docker-compose.prod.yml`) keeps data, broker, SMTP, and telemetry internal-only and is driven entirely by environment variables that fail closed if unset.
+
 ```bash
-docker compose -f infra/docker-compose.yml up --build
+# Local developer profile (binds to 127.0.0.1 only)
+docker compose -f infra/docker-compose.yml --profile dev up --build
 ```
 
 Open <http://localhost:8080>. The API is also exposed at <http://localhost:8000>, with interactive docs at <http://localhost:8000/api/docs>. Stop the stack with:
 
 ```bash
-docker compose -f infra/docker-compose.yml down
+docker compose -f infra/docker-compose.yml --profile dev down
 ```
 
-Named Postgres, Redis, Prometheus, and Grafana volumes preserve local demo state. Use `docker compose -f infra/docker-compose.yml down --volumes` only when you intentionally want to remove it.
+For a hardened single-host deployment, copy `infra/.env.prod.example` to `infra/.env.prod`, set real values, and start with both files:
+
+```bash
+docker compose --env-file infra/.env.prod \
+  -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
+```
+
+Named Postgres, Redis, Prometheus, and Grafana volumes preserve local demo state. Use `docker compose -f infra/docker-compose.yml --profile dev down --volumes` only when you intentionally want to remove it.
 
 Demo endpoints:
 
@@ -95,8 +105,12 @@ npm audit --audit-level=high
 
 cd ..
 docker compose -f infra/docker-compose.yml config --quiet
+docker compose --env-file infra/.env.prod.example \
+  -f infra/docker-compose.yml -f infra/docker-compose.prod.yml config --quiet
 python -m mkdocs build --strict
 ```
+
+Continuous integration additionally runs, as required-quality gates: a Postgres + Redis service-backed integration suite and a full-stack Playwright flow through the real reverse proxy; CodeQL (Python + TypeScript); Gitleaks secret scanning; container image builds with non-root enforcement; Trivy HIGH/CRITICAL image scans; CycloneDX SBOM generation; and `pip-audit`.
 
 ## Architecture
 
