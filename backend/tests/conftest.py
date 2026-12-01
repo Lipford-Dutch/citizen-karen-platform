@@ -36,12 +36,17 @@ class AppClient:
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def app_client():
+    return AppClient()
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, app_client):
     main._velocity.clear()
     monkeypatch.setattr(main, "store", ComplaintStore(tmp_path / "test.db"))
     monkeypatch.setattr(main.settings, "fcc_connector_mode", "simulate")
     main.store.init()
-    yield AppClient()
+    yield app_client
     main._velocity.clear()
     main.store.engine.dispose()
 

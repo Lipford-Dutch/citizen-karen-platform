@@ -1,9 +1,14 @@
 import json
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 from sqlalchemy import (
     JSON,
     DateTime,
@@ -11,6 +16,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    UniqueConstraint,
     create_engine,
     delete,
     select,
@@ -22,6 +28,17 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from .config import AppEnvironment, settings
 from .models import ComplaintState, ComplaintSubmission
 
+ALEMBIC_CONFIG_PATH = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+
+@cache
+def _migration_head() -> str | None:
+    try:
+        script = ScriptDirectory.from_config(Config(str(ALEMBIC_CONFIG_PATH)))
+        return script.get_current_head()
+    except CommandError:
+        return None
+
 
 class Base(DeclarativeBase):
     pass
@@ -29,6 +46,8 @@ class Base(DeclarativeBase):
 
 class ComplaintRecord(Base):
     __tablename__ = "complaints"
+    # Keep the constraint and lookup index present in the rc.3 migration.
+    __table_args__ = (UniqueConstraint("tracking_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     tracking_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
@@ -44,7 +63,7 @@ class ComplaintRecord(Base):
     last_updated: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     next_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     failure_code: Mapped[str | None] = mapped_column(String(80))
 
 
@@ -85,7 +104,7 @@ def _to_url(value: str | Path | None) -> str:
     return f"sqlite:///{Path(text).resolve().as_posix()}"
 
 
-def _ensure_local_sqlite_parent(database_url: str) -> None:
+def ensure_local_sqlite_parent(database_url: str) -> None:
     if settings.app_env not in {AppEnvironment.LOCAL, AppEnvironment.TEST}:
         return
     url = make_url(database_url)
@@ -101,7 +120,7 @@ class ComplaintStore:
 
     def __init__(self, database: str | Path | None = None):
         self.database_url = _to_url(database)
-        _ensure_local_sqlite_parent(self.database_url)
+        ensure_local_sqlite_parent(self.database_url)
         connect_args = (
             {"check_same_thread": False}
             if self.database_url.startswith("sqlite")
@@ -113,12 +132,28 @@ class ComplaintStore:
         self._lock = Lock()
 
     def init(self) -> None:
-        Base.metadata.create_all(self.engine)
+        if settings.app_env in {AppEnvironment.LOCAL, AppEnvironment.TEST}:
+            Base.metadata.create_all(self.engine)
 
     def ready(self) -> bool:
         try:
-            with Session(self.engine) as session:
-                session.execute(select(1))
+            with self.engine.connect() as connection:
+                if settings.app_env in {AppEnvironment.LOCAL, AppEnvironment.TEST}:
+                    connection.execute(select(1))
+                    return True
+
+                if connection.dialect.name == "postgresql":
+                    connection.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                    connection.exec_driver_sql("SET LOCAL statement_timeout = '1s'")
+
+                head = _migration_head()
+                if head is None or MigrationContext.configure(
+                    connection
+                ).get_current_heads() != (head,):
+                    return False
+
+                for table in Base.metadata.tables.values():
+                    connection.execute(select(table).limit(0))
             return True
         except SQLAlchemyError:
             return False
