@@ -33,6 +33,7 @@ jobs:
       - run: python -m ruff format --check .
       - run: python -m mypy app --ignore-missing-imports
       - run: python -m pytest --cov=app --cov-fail-under=90
+      - run: python -m pip install pip-audit && python -m pip_audit -r requirements.txt --vulnerability-service osv --progress-spinner off
       - name: Verify the checked-in OpenAPI contract
         run: |
           python ../scripts/export_openapi.py
@@ -63,6 +64,96 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker compose -f infra/docker-compose.yml config --quiet
+      - name: Validate the shared-host override
+        env:
+          POSTGRES_PASSWORD: validation-only
+          DATABASE_URL: postgresql+psycopg://citizen_karen:validation-only@postgres:5432/citizen_karen
+          JWT_SECRET: validation-only
+          CORS_ORIGINS: https://citizen-karen.example.com
+          GRAFANA_ADMIN_PASSWORD: validation-only
+        run: docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml config --quiet
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start the real application path
+        run: >-
+          docker compose -f infra/docker-compose.yml up -d --build --wait
+          postgres redis mock-fcc backend worker frontend mailhog
+      - name: Exercise Postgres and Redis from pytest
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://citizen_karen:local_demo_only@127.0.0.1:5432/citizen_karen
+          TEST_MIGRATED_POSTGRES_URL: postgresql+psycopg://citizen_karen:local_demo_only@127.0.0.1:5432/citizen_karen
+          TEST_REDIS_URL: redis://127.0.0.1:6379/0
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pytest tests/test_service_integration.py tests/test_migrations.py -q
+      - name: Exercise the real reverse-proxy workflow
+        working-directory: frontend
+        env:
+          CI: "true"
+          E2E_BASE_URL: http://127.0.0.1:8080
+          E2E_FULL_STACK: "1"
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e -- --grep full-stack
+      - name: Show container state and logs
+        if: failure()
+        run: |
+          docker compose -f infra/docker-compose.yml ps --all
+          docker compose -f infra/docker-compose.yml logs --no-color
+      - name: Stop the integration stack
+        if: always()
+        run: docker compose -f infra/docker-compose.yml down --volumes --remove-orphans
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Scan repository for secrets
+        run: >-
+          docker run --rm -v "$PWD:/repo"
+          zricethezav/gitleaks:v8.30.0
+          detect --source=/repo --no-banner --redact
+      - name: Build release images
+        run: |
+          mkdir -p artifacts
+          docker build --build-arg VCS_REF="$GITHUB_SHA" -f infra/Dockerfile.backend -t "citizen-karen-backend:$GITHUB_SHA" .
+          docker build --build-arg VCS_REF="$GITHUB_SHA" -f frontend/Dockerfile -t "citizen-karen-frontend:$GITHUB_SHA" frontend
+          docker build -f infra/Dockerfile.mock-fcc -t "citizen-karen-mock-fcc:$GITHUB_SHA" .
+      - name: Enforce non-root application images
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-backend:$GITHUB_SHA")" = "10001:10001"
+          test -n "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-frontend:$GITHUB_SHA")"
+          test "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-mock-fcc:$GITHUB_SHA")" = "appuser"
+      - name: Scan images and generate CycloneDX SBOMs
+        run: |
+          for image in backend frontend mock-fcc; do
+            ref="citizen-karen-${image}:$GITHUB_SHA"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.68.2 image --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL "$ref"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/artifacts:/artifacts" aquasec/trivy:0.68.2 image --format cyclonedx --output "/artifacts/${image}.cdx.json" "$ref"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phase2-cyclonedx-sboms
+          path: artifacts/*.cdx.json
+          retention-days: 30
 
   documentation:
     runs-on: ubuntu-latest
