@@ -137,7 +137,7 @@ jobs:
         run: |
           test "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-backend:$GITHUB_SHA")" = "10001:10001"
           test -n "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-frontend:$GITHUB_SHA")"
-          test "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-mock-fcc:$GITHUB_SHA")" = "appuser"
+          test "$(docker image inspect --format '{{.Config.User}}' "citizen-karen-mock-fcc:$GITHUB_SHA")" = "10001:10001"
       - name: Scan images and generate CycloneDX SBOMs
         run: |
           for image in backend frontend mock-fcc; do
