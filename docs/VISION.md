@@ -107,7 +107,10 @@ Think of it as:
 
 | Area       | Status     |
 |------------|------------|
-| MVP stack  | ✅ Complete |
-| Plugins    | 🚧 FCC live, IRS started |
-| Observability | ✅ Grafana Cloud integrated |
-| Docs & Readiness | ✅ Platform-level docs, specs, guides |
+| Demo stack | ✅ Complete for the local/self-host demo boundary |
+| Phase 2 hardening (alpha) | ✅ Fail-closed config, Alembic authority, hardened non-root images, Compose `dev`/`shared-host` profiles, service-backed + supply-chain CI |
+| Plugins    | 🧪 All eight connectors are explicit local simulations (FCC via repo mock); no production agency endpoint or credential is included |
+| Observability | 🧪 Local Prometheus, Grafana, and OpenTelemetry only — no managed/cloud telemetry sink |
+| Docs & readiness | ✅ Platform-level docs, specs, guides; Phase 0 baseline and Phase 2 alpha plan published |
+
+> The Phase 2 alpha is hardened for a single controlled host. Connectors remain simulated and **no real complaint PII is authorized** — real IdP/authorization, durable workflows, cloud, and a real agency connector are Phases 3–5 (see the [gap remediation backlog](GAP_REMEDIATION_BACKLOG.md)).

@@ -2,6 +2,34 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased — Phase 2 alpha hardening
+
+Hardens the demo into a self-hostable alpha. Scope boundary is unchanged: connectors remain explicitly simulated and no real complaint data is authorized.
+
+### Security & configuration
+
+- Added a typed, fail-closed configuration surface (`pydantic-settings`): `staging`/`production` refuse to start with demo secrets, demo mode, mock connectors, empty/wildcard CORS, or non-TLS public URLs.
+- Readiness now reflects the database and required broker/config; liveness stays independent.
+- Resolved all high/critical npm and pip advisories and made the audits hard CI gates.
+
+### Data & schema
+
+- Made Alembic the sole schema authority; `create_all` is gated to `local`/`test`. Archived the stale SQL schemas under `docs/archive/`.
+
+### Containers & deployment
+
+- Reproducible multi-stage, non-root (`10001:10001`) images with read-only-root compatibility, dropped capabilities, resource limits, and OCI metadata.
+- Split Compose into a loopback-only `dev` profile and a fail-closed `shared-host` override (`infra/docker-compose.prod.yml`) that keeps data, broker, SMTP, and telemetry internal-only.
+
+### CI/CD
+
+- Added a Postgres + Redis service-backed integration suite and a full-stack Playwright flow through the real reverse proxy.
+- Added CodeQL, Gitleaks secret scanning, container image builds with non-root enforcement, Trivy HIGH/CRITICAL image scans, and CycloneDX SBOM artifacts.
+
+### Documentation
+
+- Published the Phase 0 verified baseline, Phase 1 gap backlog, and Phase 2 alpha execution plan; reconciled vision, architecture, and handoff claims to current state.
+
 ## 1.0.0-rc.3 — 2026-08-30
 
 ### Security

@@ -34,6 +34,10 @@ nav:
       - Agency plugin guide: AGENCY_PLUGIN_GUIDE.md
       - Agency risk scoring: AGENCY_RISK_SCORE.md
       - Observability: OBSERVABILITY.md
+  - Production readiness:
+      - Verified baseline (Phase 0): PRODUCTION_BASELINE.md
+      - Gap remediation backlog (Phase 1): GAP_REMEDIATION_BACKLOG.md
+      - Alpha execution plan (Phase 2): PHASE2_ALPHA_EXECUTION_PLAN.md
 
 markdown_extensions:
   - attr_list
