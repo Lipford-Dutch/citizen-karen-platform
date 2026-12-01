@@ -1,0 +1,24 @@
+# Gitleaks configuration for Citizen Karen.
+# Extends the default ruleset; allowlists only known non-secret test fixtures
+# and documentation references. This is a local/demo repository and ships no
+# real credentials (see SECURITY.md).
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic test fixtures and documentation mentions, not real secrets"
+
+# Config-validation tests intentionally embed sample JWT secrets to exercise the
+# fail-closed entropy/length checks in backend/app/config.py. These are not live
+# credentials and never leave the test environment.
+paths = [
+  '''backend/tests/test_config\.py''',
+]
+
+# Documentation that names secret-scanning tools (e.g. "Gitleaks/TruffleHog")
+# and the committed non-secret example environment files.
+regexes = [
+  '''Gitleaks/TruffleHog''',
+]
+regexTarget = "line"
